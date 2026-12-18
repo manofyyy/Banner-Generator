@@ -1,7 +1,5 @@
-
-from flask import Flask, jsonify
+from flask import Flask
 
 app = Flask(__name__)
 
-from app import vision, nlp, realtime
-
+from . import vision, nlp, realtime  # noqa: E402, F401

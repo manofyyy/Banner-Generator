@@ -1,5 +1,5 @@
 class StreamHandler:
-    def _init_(self):
+    def __init__(self):
         self.active = False
         
     def start(self):

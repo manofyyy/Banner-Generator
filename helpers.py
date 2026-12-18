@@ -49,25 +49,25 @@ def validate_banner_params(params: Dict[str, Any]) -> Tuple[bool, str]:
         width = int(params['width'])
         height = int(params['height'])
         font_size = int(params['fontSize'])
-        
+
         if not (300 <= width <= 2000):
             return False, "Width must be between 300 and 2000 pixels"
         if not (100 <= height <= 1000):
             return False, "Height must be between 100 and 1000 pixels"
         if not (12 <= font_size <= 120):
             return False, "Font size must be between 12 and 120 pixels"
-            
-    except ValueError:
+
+    except (ValueError, TypeError):
         return False, "Invalid numeric values for dimensions or font size"
-    
+
     # Validate text
-    if not params['text'].strip():
+    if not isinstance(params['text'], str) or not params['text'].strip():
         return False, "Banner text cannot be empty"
     if len(params['text']) > 100:
         return False, "Banner text must be less than 100 characters"
-        
+
     # Validate color (hex format)
-    if not re.match(r'^#(?:[0-9a-fA-F]{3}){1,2}$', params['textColor']):
+    if not isinstance(params['textColor'], str) or not re.match(r'^#(?:[0-9a-fA-F]{3}){1,2}$', params['textColor']):
         return False, "Invalid color format. Use hex color (e.g., #FF0000)"
         
     return True, ""
@@ -103,28 +103,29 @@ def get_font_path(style: str = 'modern') -> str:
     Returns:
         str: Path to font file
     """
-    # Define font mappings (adjust paths according to your project structure)
     font_mapping = {
-        'modern': 'fonts/Roboto-Regular.ttf',
-        'vintage': 'fonts/PlayfairDisplay-Regular.ttf',
-        'minimalist': 'fonts/Montserrat-Light.ttf',
-        'bold': 'fonts/Oswald-Bold.ttf'
+        'modern': 'Roboto-Regular.ttf',
+        'vintage': 'PlayfairDisplay-Regular.ttf',
+        'minimalist': 'Montserrat-Light.ttf',
+        'bold': 'Oswald-Bold.ttf'
     }
-    
-    # Get the base path of your application
-    base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    
-    # Get the font path or default to modern
+
+    base_path = os.path.dirname(os.path.abspath(__file__))
     font_file = font_mapping.get(style, font_mapping['modern'])
-    
-    # Construct the full path
-    font_path = os.path.join(base_path, 'static', font_file)
-    
-    # Check if font exists, if not use system font
-    if not os.path.exists(font_path):
-        return "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"  # Default system font
-        
-    return font_path
+
+    candidates = [
+        os.path.join(base_path, 'static', 'fonts', font_file),
+        os.path.join(base_path, font_file),
+        r'C:\Windows\Fonts\arial.ttf',
+        r'C:\Windows\Fonts\segoeui.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    ]
+
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+            return candidate
+
+    return ""
 
 def save_banner(image: Image.Image, filename: str, output_dir: str) -> str:
     """
@@ -214,7 +215,7 @@ def get_banner_style_config(style: str) -> Dict[str, Any]:
     
     return styles.get(style, styles['modern'])
 
-def apply_style_effects(draw: ImageDraw, image: Image.Image, config: Dict[str, Any]) -> Image.Image:
+def apply_style_effects(draw: ImageDraw.ImageDraw, image: Image.Image, config: Dict[str, Any]) -> Image.Image:
     """
     Apply style effects to the banner
     
@@ -226,32 +227,43 @@ def apply_style_effects(draw: ImageDraw, image: Image.Image, config: Dict[str, A
     Returns:
         Image.Image: Processed image with effects
     """
+    if image.mode != 'RGBA':
+        image = image.convert('RGBA')
+        draw = ImageDraw.Draw(image)
+
     if config.get('gradient'):
-        # Create gradient background
-        from PIL import ImageDraw
         width, height = image.size
         for i in range(height):
             color = _interpolate_color(
                 config['gradient_colors'][0],
                 config['gradient_colors'][1],
-                i / height
+                i / max(height, 1)
             )
             draw.line([(0, i), (width, i)], fill=color)
-            
+
     if config.get('texture'):
-        # Apply texture overlay
         texture = Image.new('RGBA', image.size, (255, 255, 255, 30))
         image = Image.alpha_composite(image, texture)
-        
+        draw = ImageDraw.Draw(image)
+
     if config.get('border'):
-        # Draw border
         draw.rectangle(
-            [(0, 0), image.size],
+            [(0, 0), (image.width - 1, image.height - 1)],
             outline=config['border_color'],
             width=config['border_width']
         )
-        
+
     return image
+
+
+def _expand_hex_color(color: str) -> str:
+    hex_part = color.lstrip('#')
+    if len(hex_part) == 3:
+        hex_part = ''.join(ch * 2 for ch in hex_part)
+    if len(hex_part) != 6:
+        raise ValueError(f"Invalid hex color: {color!r}")
+    return hex_part
+
 
 def _interpolate_color(color1: str, color2: str, factor: float) -> str:
     """
@@ -265,13 +277,15 @@ def _interpolate_color(color1: str, color2: str, factor: float) -> str:
     Returns:
         str: Interpolated color in hex format
     """
-    # Convert hex to RGB
-    r1, g1, b1 = int(color1[1:3], 16), int(color1[3:5], 16), int(color1[5:7], 16)
-    r2, g2, b2 = int(color2[1:3], 16), int(color2[3:5], 16), int(color2[5:7], 16)
-    
-    # Interpolate
+    c1 = _expand_hex_color(color1)
+    c2 = _expand_hex_color(color2)
+    factor = max(0.0, min(1.0, float(factor)))
+
+    r1, g1, b1 = int(c1[0:2], 16), int(c1[2:4], 16), int(c1[4:6], 16)
+    r2, g2, b2 = int(c2[0:2], 16), int(c2[2:4], 16), int(c2[4:6], 16)
+
     r = int(r1 + factor * (r2 - r1))
     g = int(g1 + factor * (g2 - g1))
     b = int(b1 + factor * (b2 - b1))
-    
+
     return f'#{r:02x}{g:02x}{b:02x}'
